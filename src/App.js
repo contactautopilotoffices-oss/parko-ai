@@ -6,6 +6,7 @@ import DashboardPage from './pages/DashboardPage';
 import CamerasPage from './pages/CamerasPage';
 import SlotsPage from './pages/SlotsPage';
 import SettingsPage from './pages/SettingsPage';
+import ParkingStatusPage from './pages/ParkingStatusPage';
 
 function App() {
     return (
@@ -16,6 +17,7 @@ function App() {
                     <Route index element={<DashboardPage />} />
                     <Route path="cameras" element={<CamerasPage />} />
                     <Route path="slots" element={<SlotsPage />} />
+                    <Route path="parking-status" element={<ParkingStatusPage />} />
                     <Route path="settings" element={<SettingsPage />} />
                 </Route>
             </Routes>

@@ -1,7 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:3001';
 const SUPABASE_URL = process.env.REACT_APP_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.REACT_APP_SUPABASE_ANON_KEY;
 
@@ -10,95 +9,119 @@ const supabase = SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_ANON_KEY !== 'you
     ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
     : null;
 
+// Helper to derive occupancy stats from parking_status rows
+const computeOccupancy = (slots) => {
+    if (!slots || slots.length === 0) {
+        return {
+            total_slots: 0,
+            occupied_slots: 0,
+            free_slots: 0,
+            occupancy_percentage: 0,
+            slot_states: {},
+            captured_at: new Date().toISOString()
+        };
+    }
+
+    const occupied = slots.filter(s => s.status === 'Occupied').length;
+    const total = slots.length;
+
+    return {
+        total_slots: total,
+        occupied_slots: occupied,
+        free_slots: total - occupied,
+        occupancy_percentage: total > 0 ? ((occupied / total) * 100).toFixed(1) : 0,
+        slot_states: Object.fromEntries(
+            slots.map(s => [s.slot_id, s.status === 'Occupied' ? 'occupied' : 'free'])
+        ),
+        captured_at: new Date().toISOString()
+    };
+};
+
 export function useParkoData() {
-    const [cameras, setCameras] = useState([]);
-    const [activeCameraId, setActiveCameraId] = useState(null);
-    const [occupancy, setOccupancy] = useState(null);
+    // Single synthetic camera for MVP
+    const [cameras] = useState([{ id: 'parko-cam-1', name: 'Parko Camera 1' }]);
+    const [activeCameraId, setActiveCameraId] = useState('parko-cam-1');
+    const [slots, setSlots] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
-    const fetchCameras = useCallback(async () => {
-        try {
-            const res = await fetch(`${BACKEND_URL}/api/cameras`);
-            if (!res.ok) throw new Error('Failed to fetch cameras');
-            const data = await res.json();
-            setCameras(data);
+    // Derive occupancy from slots
+    const occupancy = computeOccupancy(slots);
 
-            // Auto-select first camera if none selected
-            if (data.length > 0) {
-                setActiveCameraId(prev => prev ? prev : data[0].id);
+    // Initial fetch from parking_status table
+    useEffect(() => {
+        const fetchParkingStatus = async () => {
+            if (!supabase) {
+                setError('Supabase not configured');
+                setLoading(false);
+                return;
             }
-        } catch (err) {
-            console.error('Error fetching cameras:', err);
-            setError(err.message);
-        }
+
+            try {
+                setLoading(true);
+                const { data, error: fetchError } = await supabase
+                    .from('parking_status')
+                    .select('slot_id, status')
+                    .order('slot_id', { ascending: true });
+
+                if (fetchError) throw fetchError;
+
+                setSlots(data || []);
+                setError(null);
+            } catch (err) {
+                console.error('Error fetching parking status:', err);
+                setError(err.message || 'Failed to fetch parking status');
+                setSlots([]);
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        fetchParkingStatus();
     }, []);
 
-    const fetchOccupancy = useCallback(async (cameraId) => {
-        if (!cameraId) return;
-        try {
-            const res = await fetch(`${BACKEND_URL}/api/occupancy/${cameraId}`);
-            if (res.status === 404) {
-                setOccupancy(null);
-            } else if (!res.ok) {
-                throw new Error('Failed to fetch occupancy');
-            } else {
-                const data = await res.json();
-                setOccupancy(data);
-            }
-        } catch (err) {
-            console.error('Error fetching occupancy:', err);
-            setError(err.message);
-        }
-    }, []);
-
-    // Initial fetch for cameras
+    // Realtime subscription to parking_status table
     useEffect(() => {
-        fetchCameras();
-    }, [fetchCameras]);
+        if (!supabase) return;
 
-    // Polling mechanism
-    useEffect(() => {
-        if (!activeCameraId) {
-            setLoading(false);
-            return;
-        }
-
-        setLoading(true);
-        fetchOccupancy(activeCameraId).finally(() => setLoading(false));
-
-        const intervalId = setInterval(() => {
-            fetchOccupancy(activeCameraId);
-        }, 3000);
-
-        return () => clearInterval(intervalId);
-    }, [activeCameraId, fetchOccupancy]);
-
-    // Realtime subscription (Optional, only activates if supabase is configured)
-    useEffect(() => {
-        if (!supabase || !activeCameraId) return;
-
-        const channel = supabase
-            .channel('public:occupancy_snapshots')
+        const subscription = supabase
+            .channel('public:parking_status')
             .on(
                 'postgres_changes',
                 {
-                    event: 'INSERT',
+                    event: '*', // Listen for INSERT, UPDATE, DELETE
                     schema: 'public',
-                    table: 'occupancy_snapshots',
-                    filter: `camera_id=eq.${activeCameraId}`
+                    table: 'parking_status'
                 },
                 (payload) => {
-                    console.log('Realtime payload received:', payload);
-                    setOccupancy(payload.new);
+                    console.log('Parking status realtime update:', payload);
+
+                    setSlots(prevSlots => {
+                        if (payload.eventType === 'INSERT') {
+                            const exists = prevSlots.find(s => s.slot_id === payload.new.slot_id);
+                            if (exists) return prevSlots;
+                            return [...prevSlots, payload.new].sort((a, b) =>
+                                a.slot_id.localeCompare(b.slot_id)
+                            );
+                        } else if (payload.eventType === 'UPDATE') {
+                            return prevSlots.map(s =>
+                                s.slot_id === payload.new.slot_id ? payload.new : s
+                            );
+                        } else if (payload.eventType === 'DELETE') {
+                            return prevSlots.filter(s => s.slot_id !== payload.old.slot_id);
+                        }
+                        return prevSlots;
+                    });
                 }
             )
             .subscribe();
 
         return () => {
-            supabase.removeChannel(channel);
+            if (subscription) {
+                supabase.removeChannel(subscription);
+            }
         };
-    }, [activeCameraId]);
+    }, []);
 
     return {
         cameras,
@@ -106,8 +129,6 @@ export function useParkoData() {
         setActiveCameraId,
         occupancy,
         loading,
-        error,
-        fetchCameras,
-        fetchOccupancy
+        error
     };
 }

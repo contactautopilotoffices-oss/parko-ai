@@ -20,6 +20,7 @@ function timeAgo(dateString) {
 const navItems = [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard', exact: true },
     { icon: Camera, label: 'Cameras', path: '/dashboard/cameras' },
+    { icon: ParkingSquare, label: 'Parking Status', path: '/dashboard/parking-status' },
     { icon: ParkingSquare, label: 'Slots', path: '/dashboard/slots' },
     { icon: BarChart2, label: 'Analytics', path: '/dashboard' },
     { icon: Settings, label: 'Settings', path: '/dashboard/settings' },
@@ -79,28 +80,34 @@ export default function DashboardLayout() {
                     </div>
 
                     <div className="topnav-center">
-                        <button
-                            className="property-selector"
-                            onClick={() => setDropdownOpen(!dropdownOpen)}
-                        >
-                            <span className="font-body">{selectedPropertyName}</span>
-                            <ChevronDown size={16} />
-                        </button>
-                        {dropdownOpen && (
-                            <div className="property-dropdown">
-                                {cameras.map((p) => (
-                                    <button
-                                        key={p.id}
-                                        className="property-option font-body"
-                                        onClick={() => {
-                                            setActiveCameraId(p.id);
-                                            setDropdownOpen(false);
-                                        }}
-                                    >
-                                        {p.name}
-                                    </button>
-                                ))}
-                            </div>
+                        {cameras.length <= 1 ? (
+                            <span className="property-selector static font-body">{selectedPropertyName}</span>
+                        ) : (
+                            <>
+                                <button
+                                    className="property-selector"
+                                    onClick={() => setDropdownOpen(!dropdownOpen)}
+                                >
+                                    <span className="font-body">{selectedPropertyName}</span>
+                                    <ChevronDown size={16} />
+                                </button>
+                                {dropdownOpen && (
+                                    <div className="property-dropdown">
+                                        {cameras.map((p) => (
+                                            <button
+                                                key={p.id}
+                                                className="property-option font-body"
+                                                onClick={() => {
+                                                    setActiveCameraId(p.id);
+                                                    setDropdownOpen(false);
+                                                }}
+                                            >
+                                                {p.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
 
